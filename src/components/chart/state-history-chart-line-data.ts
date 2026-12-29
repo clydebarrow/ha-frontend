@@ -19,6 +19,30 @@ export const CLIMATE_MODE_CONFIGS = [
   { mode: "fan_only", action: "fan", cssVar: "--state-climate-fan_only-color" },
 ] as const;
 
+/** Time and value, null where a gap in the line starts */
+export type LinePoint = [number, number | null];
+
+/** The last point with a value at or before the time, if any */
+export function findLastPoint(
+  data: LinePoint[] | undefined,
+  time: number,
+  stopAtGap: boolean
+): LinePoint | undefined {
+  for (let i = (data?.length ?? 0) - 1; i >= 0; i--) {
+    const point = data![i];
+    if (!point || point[0] > time) {
+      continue;
+    }
+    if (typeof point[1] === "number") {
+      return point;
+    }
+    if (stopAtGap && point[1] === null) {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export interface StateHistoryChartLineDataParams {
   localize: LocalizeFunc;
   states: HassEntityStates;

@@ -163,6 +163,15 @@ export type CustomLegendOption = ECOption["legend"] & {
   }[];
 };
 
+export interface ChartAxisPointer {
+  time: number;
+  /** The y axis value under the mouse, the row's index on a category axis */
+  yValue: number;
+  /** The mouse's position in the window */
+  clientX: number;
+  clientY: number;
+}
+
 @customElement("ha-chart-base")
 export class HaChartBase extends MobileAwareMixin(LitElement) {
   public chart?: EChartsType;
@@ -198,6 +207,23 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
   // zoom slider instead of giving up plot height
   @property({ attribute: "grow-for-zoom-slider", type: Boolean })
   public growForZoomSlider = false;
+
+  // Fires chart-axis-pointer with the time under the mouse
+  @property({ attribute: "sync-axis-pointer", type: Boolean })
+  public syncAxisPointer = false;
+
+  private _axisPointerTime?: number;
+
+  // Kept because a zoom or new data changes the time under a still mouse
+  private _axisPointerMouse?: Omit<ChartAxisPointer, "time" | "yValue"> & {
+    offsetX: number;
+    offsetY: number;
+  };
+
+  // Set only while a mouse is over one of the synced charts
+  public get axisPointerTime(): number | undefined {
+    return this._axisPointerTime;
+  }
 
   // "point" selects on click, "range" also selects on drag instead of zooming
   @property({ attribute: "select-mode" })
@@ -400,6 +426,7 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
     while (this._listeners.length) {
       this._listeners.pop()!();
     }
+    this._releaseAxisPointer();
     this._disposeSonification();
     this.chart?.dispose();
     this.chart = undefined;
@@ -612,6 +639,7 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
       this._resizeAnimationDuration = 250;
       this.updateComplete.then(() => this._resizeChartIfNeeded());
     }
+    this._refreshAxisPointer();
   }
 
   protected updated(changedProps: PropertyValues) {
@@ -711,6 +739,7 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
             aria-busy=${ifDefined(this._sonificationLoading ? "true" : undefined)}
             @focus=${this._handleChartFocus}
             @blur=${this._handleChartBlur}
+            @keydown=${this._handleChartKeydown}
             @pointerdown=${this._handleChartPointer}
             @pointermove=${this._handleChartPointer}
             @pointercancel=${this._handleChartPointerCancel}
@@ -952,6 +981,7 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
     ) {
       return;
     }
+    this._releaseAxisPointer();
     await this._applyDeferredWork();
     if (!this.chart) {
       return;
@@ -994,6 +1024,13 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
 
   private _handleChartBlur() {
     this._sonificationFocusHeld = false;
+  }
+
+  // Modifier keys are ignored because they start a wheel zoom or pan
+  private _handleChartKeydown(ev: KeyboardEvent) {
+    if (!["Control", "Shift", "Alt", "Meta"].includes(ev.key)) {
+      this._releaseAxisPointer();
+    }
   }
 
   private _disposeSonification() {
@@ -1042,6 +1079,8 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
         style.getPropertyValue("--primary-background-color").trim();
 
       this.chart = echarts.init(this._chartContainer!, "custom");
+      // The new chart shows no cursor yet
+      this._axisPointerTime = undefined;
       this._dragToZoom = false;
       // Restored once the new chart is set up
       const [zoomStart, zoomEnd] = this._zoomRange;
@@ -1081,6 +1120,8 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
         this.chart.getZr().on("dblclick", this._handleClickZoom);
       }
       this.chart.on("finished", this._handleChartRenderFinished);
+      this.chart.getZr().on("mousemove", this._handleAxisPointerMove);
+      this.chart.getZr().on("globalout", this._handleAxisPointerOut);
       if (this._isTouchDevice) {
         // Timed from the first tap's release, as on Android
         const zr = this.chart.getZr();
@@ -1123,6 +1164,7 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
       if (zoomStart !== 0 || zoomEnd !== 100) {
         this.zoom(zoomStart, zoomEnd, true);
       }
+      this._refreshAxisPointer();
       fireEvent(this, "chart-setup");
     } finally {
       this._loading = false;
@@ -1501,6 +1543,11 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
             ...axis.axisLabel,
           },
           minInterval: axis.minInterval ?? minInterval,
+          // A tap opens this chart's own tooltip, which shows the nearest point
+          ...(this.syncAxisPointer &&
+            axis.axisPointer?.snap === false && {
+              axisPointer: { ...axis.axisPointer, snap: this._touchInput },
+            }),
         } as XAXisOption;
       });
     }
@@ -1918,6 +1965,7 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
       return;
     }
     this._setZoomWindow(start, end, silent);
+    this._refreshAxisPointer();
   }
 
   // Captured: ECharts cancels every wheel event over the plot, even one it
@@ -2074,8 +2122,13 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
       this._touchInput = touchInput;
       this._updateDragToZoom();
       if (this.chart && this.options?.tooltip) {
-        const tooltip = this._createOptions().tooltip;
+        const { tooltip, xAxis } = this._createOptions();
         this.chart.setOption({
+          ...(this.syncAxisPointer && {
+            xAxis: ensureArray(xAxis ?? []).map(({ axisPointer }) => ({
+              axisPointer,
+            })),
+          }),
           tooltip: ensureArray(tooltip ?? []).map((t) => ({
             triggerOn: t.triggerOn ?? DEFAULT_TOOLTIP_TRIGGER_ON,
           })),
@@ -2170,6 +2223,134 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
     }
   }
 
+  private _handleAxisPointerMove = (e: ECElementEvent) => {
+    if (!this.syncAxisPointer || !this.chart) {
+      return;
+    }
+    if (e.zrByTouch) {
+      // A tap opens this chart's own tooltip, so a mouse's cursor makes way
+      this._releaseAxisPointer();
+      return;
+    }
+    const { clientX, clientY } = e.event as unknown as MouseEvent;
+    this._axisPointerMouse = {
+      offsetX: e.offsetX,
+      offsetY: e.offsetY,
+      clientX,
+      clientY,
+    };
+    this._updateAxisPointer();
+  };
+
+  private _updateAxisPointer() {
+    if (!this.chart || !this._axisPointerMouse) {
+      return;
+    }
+    const { offsetX, offsetY, clientX, clientY } = this._axisPointerMouse;
+    const point = [offsetX, offsetY];
+    const time = this.chart.containPixel({ gridIndex: 0 }, point)
+      ? (this.chart.convertFromPixel({ xAxisIndex: 0 }, point[0]) as number)
+      : undefined;
+    if (typeof time !== "number" || !Number.isFinite(time)) {
+      this._fireAxisPointer(undefined);
+      return;
+    }
+    this._fireAxisPointer({
+      time,
+      yValue: this.chart.convertFromPixel({ yAxisIndex: 0 }, point[1]),
+      clientX,
+      clientY,
+    });
+  }
+
+  // Also moves this chart's own cursor line back under the mouse
+  private _refreshAxisPointer() {
+    if (!this._axisPointerMouse || !this.chart) {
+      return;
+    }
+    this._updateAxisPointer();
+    if (this._axisPointerTime !== undefined) {
+      this.chart.dispatchAction({
+        type: "updateAxisPointer",
+        currTrigger: "mousemove",
+        x: this._axisPointerMouse.offsetX,
+        y: this._axisPointerMouse.offsetY,
+      });
+    }
+  }
+
+  private _handleAxisPointerOut = () => {
+    this._releaseAxisPointer();
+  };
+
+  private _releaseAxisPointer() {
+    this._axisPointerMouse = undefined;
+    this._fireAxisPointer(undefined);
+  }
+
+  private _fireAxisPointer(pointer: ChartAxisPointer | undefined) {
+    if (!pointer && this._axisPointerTime === undefined) {
+      return;
+    }
+    this._axisPointerTime = pointer?.time;
+    fireEvent(this, "chart-axis-pointer", { pointer });
+  }
+
+  // Shows the cursor at the given time, or hides it without a time
+  public showAxisPointer(time?: number) {
+    // The mouse is over another chart, or no longer over any
+    this._axisPointerMouse = undefined;
+    if (!this.chart || this._pendingSetup) {
+      this._axisPointerTime = undefined;
+      return;
+    }
+    // The mouse only moved up or down
+    if (time === this._axisPointerTime) {
+      return;
+    }
+    this._axisPointerTime = time;
+    if (time === undefined) {
+      this._hideTooltip();
+      return;
+    }
+    const x = this.chart.convertToPixel({ xAxisIndex: 0 }, time) as number;
+    const rect = (
+      this.chart
+        // @ts-ignore private method, no public way to get the grid's rect
+        .getModel()
+        .getComponent("grid", 0) as
+        | {
+            coordinateSystem?: {
+              getRect(): {
+                x: number;
+                y: number;
+                width: number;
+                height: number;
+              };
+            };
+          }
+        | undefined
+    )?.coordinateSystem?.getRect();
+    if (!rect || !Number.isFinite(x) || x < rect.x || x > rect.x + rect.width) {
+      this._hideTooltip();
+      return;
+    }
+    const y = rect.y + rect.height / 2;
+    const tooltip = ensureArray(this.options?.tooltip)[0] as
+      HaTooltipOption | undefined;
+    if (tooltip?.trigger === "axis") {
+      this.chart.dispatchAction({ type: "showTip", x, y });
+    } else {
+      this.chart.dispatchAction({ type: "hideTip" });
+      this.chart.dispatchAction({
+        type: "updateAxisPointer",
+        currTrigger: "mousemove",
+        x,
+        y,
+      });
+    }
+  }
+
   private _hideTooltip() {
     this.chart?.dispatchAction({ type: "hideTip" });
     this.chart?.dispatchAction({
@@ -2239,6 +2420,8 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
       this.chart?.dispatchAction({ type: "hideTip" });
     }
     fireEvent(this, "chart-zoom", { start, end });
+    // After the event, so synced charts have zoomed when they get the new time
+    this._refreshAxisPointer();
   }
 
   // Long-press to solo on touch/pen devices (500ms, consistent with action-handler-directive)
@@ -2736,5 +2919,7 @@ declare global {
     "chart-setup": undefined;
     // The user reset the zoom
     "chart-zoom-reset": undefined;
+    // Where the mouse is, without a pointer when it leaves the plot
+    "chart-axis-pointer": { pointer?: ChartAxisPointer };
   }
 }

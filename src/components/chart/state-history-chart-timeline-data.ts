@@ -29,6 +29,27 @@ export interface TimelineSegment {
   end: number;
 }
 
+/** Entity id, start, end, localized state, color and text color */
+export type TimelineValue = [string, Date, Date, string | null, string, string];
+
+/** The entity name and state shown in an axis row at a time */
+export function findTimelineSegment(
+  datasets: CustomSeriesOption[],
+  row: number,
+  time: number
+): { name: string; value: TimelineValue } | undefined {
+  // An entity without segments has no row on the axis
+  const dataset = datasets.filter(({ data }) => (data as unknown[])?.length)[
+    row
+  ];
+  const segment = (
+    dataset?.data as { value: TimelineValue }[] | undefined
+  )?.find(
+    ({ value }) => value[1].getTime() <= time && time < value[2].getTime()
+  );
+  return segment && { name: dataset.name as string, value: segment.value };
+}
+
 /**
  * Resolves each frame of a run to the state covering most of that frame. The
  * first and last frames prefer any other state over the state of the

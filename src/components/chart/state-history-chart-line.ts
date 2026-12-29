@@ -1,7 +1,7 @@
 import type { HassConfig } from "home-assistant-js-websocket";
 import type { PropertyValues, TemplateResult } from "lit";
 import { html, LitElement, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators";
+import { customElement, property, query, state } from "lit/decorators";
 import type { VisualMapComponentOption } from "echarts/components";
 import type { LineSeriesOption } from "echarts/charts";
 import type { YAXisOption } from "echarts/types/dist/shared";
@@ -24,13 +24,19 @@ import type {
   HomeAssistantInternationalization,
 } from "../../types";
 import { MIN_TIME_BETWEEN_UPDATES } from "./ha-chart-base";
-import type { ZoomSliderMode } from "./ha-chart-base";
+import type {
+  ChartAxisPointer,
+  HaChartBase,
+  ZoomSliderMode,
+} from "./ha-chart-base";
 import { sideTooltipPosition } from "./chart-tooltip-position";
 import "./ha-chart-tooltip-marker";
 import {
   CLIMATE_MODE_CONFIGS,
+  findLastPoint,
   generateStateHistoryChartLineData,
 } from "./state-history-chart-line-data";
+import type { LinePoint } from "./state-history-chart-line-data";
 import { createYAxisPrecisionBounds } from "./y-axis-fraction-digits";
 import type { HaECOption } from "../../resources/echarts/echarts";
 import { formatDateTimeWithSeconds } from "../../common/datetime/format_date_time";
@@ -109,6 +115,11 @@ export class StateHistoryChartLine extends LitElement {
   @property({ attribute: "zoom-slider" })
   public zoomSlider: ZoomSliderMode = "auto";
 
+  @property({ attribute: "sync-axis-pointer", type: Boolean })
+  public syncAxisPointer = false;
+
+  @query("ha-chart-base") private _chartBase?: HaChartBase;
+
   @state() private _chartData: LineSeriesOption[] = [];
 
   @state() private _entityIds: string[] = [];
@@ -162,6 +173,7 @@ export class StateHistoryChartLine extends LitElement {
         @chart-zoom=${this._handleDataZoom}
         .expandLegend=${this.expandLegend}
         .zoomSlider=${this.zoomSlider}
+        .syncAxisPointer=${this.syncAxisPointer}
         .clickLabelForMoreInfo=${this.clickForMoreInfo}
         @legend-label-click=${this._handleLegendLabelClick}
       ></ha-chart-base>
@@ -169,17 +181,40 @@ export class StateHistoryChartLine extends LitElement {
   }
 
   private _renderTooltip = (params: any) => {
+    // The charts' shared tooltip shows the values at a synced cursor
+    if (this._chartBase?.axisPointerTime !== undefined) {
+      return nothing;
+    }
     const time = params[0].axisValue;
     const title = formatDateTimeWithSeconds(
       new Date(time),
       this._i18n.locale,
       this._hassConfig
     );
+    const datapoints = this._getDatapoints(time, params);
+    return html`${title}${datapoints.map(
+      (param) => html`<br />${this._renderDatapoint(param)}`
+    )}`;
+  };
+
+  /** Each visible series with its value at the time, for a shared tooltip */
+  public renderAxisPointerValues(
+    pointer: ChartAxisPointer
+  ): TemplateResult | typeof nothing {
+    const datapoints = this._getDatapoints(pointer.time);
+    return datapoints.length
+      ? html`${datapoints.map(
+          (param) => html`<div>${this._renderDatapoint(param)}</div>`
+        )}`
+      : nothing;
+  }
+
+  private _getDatapoints(time: number, params?: Record<string, any>[]) {
     const datapoints: Record<string, any>[] = [];
     // Index the hovered points by series so the per-dataset lookup below is
     // O(1) instead of scanning `params` for every dataset on each mouse move.
     const paramsBySeriesIndex = new Map<number, Record<string, any>>();
-    for (const p of params) {
+    for (const p of params ?? []) {
       if (!paramsBySeriesIndex.has(p.seriesIndex)) {
         paramsBySeriesIndex.set(p.seriesIndex, p);
       }
@@ -197,15 +232,12 @@ export class StateHistoryChartLine extends LitElement {
         return;
       }
       // If the datapoint is not found, we need to find the last datapoint before the current time
-      let lastData: any;
-      const data = dataset.data || [];
-      for (let i = data.length - 1; i >= 0; i--) {
-        const point = data[i];
-        if (point && point[0] <= time && typeof point[1] === "number") {
-          lastData = point;
-          break;
-        }
-      }
+      const lastData = findLastPoint(
+        dataset.data as LinePoint[] | undefined,
+        time,
+        // A shared cursor can be in a gap, where there is no value to show
+        !params
+      );
       if (!lastData) return;
       datapoints.push({
         seriesName: dataset.name,
@@ -215,41 +247,40 @@ export class StateHistoryChartLine extends LitElement {
       });
     });
 
-    return html`${title}${datapoints.map((param) => {
-      const entityId = this._entityIds[param.seriesIndex];
-      const stateObj = this._hub?.get(entityId);
-      const entry = this._entities?.[entityId];
-      const stateValue = String(param.value[1]);
-      const value = stateObj
-        ? this._formatters.formatEntityState(stateObj, stateValue)
-        : formatNumberWithUnit(
-            stateValue,
-            this.unit,
-            this._i18n.locale,
-            getNumberFormatOptions(undefined, entry)
-          );
-      const dataIndex = this._datasetToDataIndex[param.seriesIndex];
-      const data = this.data[dataIndex];
-      let statSuffix: TemplateResult | typeof nothing = nothing;
-      if (data.statistics && data.statistics.length > 0) {
-        const source =
-          data.states.length === 0 ||
-          param.value[0] < data.states[0].last_changed
-            ? this._i18n.localize("ui.components.history_charts.source_stats")
-            : this._i18n.localize(
-                "ui.components.history_charts.source_history"
-              );
-        // Five non-breaking spaces indent the source label.
-        statSuffix = html`<br />${"\u00a0".repeat(5)}${source}`;
-      }
-      return html`<br /><ha-chart-tooltip-marker
-          .color=${String(param.color ?? "")}
-        ></ha-chart-tooltip-marker>
-        ${
-          param.seriesName ? html`${param.seriesName}: ` : nothing
-        }${value}${statSuffix}`;
-    })}`;
-  };
+    return datapoints;
+  }
+
+  private _renderDatapoint(param: Record<string, any>) {
+    const entityId = this._entityIds[param.seriesIndex];
+    const stateObj = this._hub?.get(entityId);
+    const entry = this._entities?.[entityId];
+    const stateValue = String(param.value[1]);
+    const value = stateObj
+      ? this._formatters.formatEntityState(stateObj, stateValue)
+      : formatNumberWithUnit(
+          stateValue,
+          this.unit,
+          this._i18n.locale,
+          getNumberFormatOptions(undefined, entry)
+        );
+    const dataIndex = this._datasetToDataIndex[param.seriesIndex];
+    const data = this.data[dataIndex];
+    let statSuffix: TemplateResult | typeof nothing = nothing;
+    if (data.statistics && data.statistics.length > 0) {
+      const source =
+        data.states.length === 0 || param.value[0] < data.states[0].last_changed
+          ? this._i18n.localize("ui.components.history_charts.source_stats")
+          : this._i18n.localize("ui.components.history_charts.source_history");
+      // Five non-breaking spaces indent the source label.
+      statSuffix = html`<br />${"\u00a0".repeat(5)}${source}`;
+    }
+    return html`<ha-chart-tooltip-marker
+        .color=${String(param.color ?? "")}
+      ></ha-chart-tooltip-marker>
+      ${
+        param.seriesName ? html`${param.seriesName}: ` : nothing
+      }${value}${statSuffix}`;
+  }
 
   private _datasetHidden(ev: HASSDomEvent<HASSDomEvents["dataset-hidden"]>) {
     this._hiddenStats.add(ev.detail.id);
@@ -264,6 +295,10 @@ export class StateHistoryChartLine extends LitElement {
   public zoom(start: number, end: number) {
     const chartBase = this.shadowRoot!.querySelector("ha-chart-base")!;
     chartBase.zoom(start, end, true);
+  }
+
+  public showAxisPointer(time?: number) {
+    this._chartBase?.showAxisPointer(time);
   }
 
   private _handleDataZoom(ev: HASSDomEvent<HASSDomEvents["chart-zoom"]>) {
@@ -308,6 +343,7 @@ export class StateHistoryChartLine extends LitElement {
     if (
       !this.hasUpdated ||
       changedProps.has("showNames") ||
+      changedProps.has("syncAxisPointer") ||
       changedProps.has("startTime") ||
       changedProps.has("endTime") ||
       changedProps.has("unit") ||
@@ -363,6 +399,8 @@ export class StateHistoryChartLine extends LitElement {
           type: "time",
           min: this.startTime,
           max: this.endTime,
+          // Synced charts have points at different times
+          axisPointer: { snap: !this.syncAxisPointer },
         },
         yAxis: {
           type: this.logarithmicScale ? "log" : "value",

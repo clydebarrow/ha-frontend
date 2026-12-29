@@ -59,6 +59,7 @@ Built on `LitElement`. Renders `ha-chart-base` as a line chart of numeric entity
 - `behaviour.3` Zooming fires an event with the chart's index, so `state-history-charts` can sync the zoom of its charts.
 - `behaviour.4` Reports its y axis width, so charts in a group can line up.
 - `behaviour.5` The y axis room is measured again when the number precision changes on zoom.
+- `behaviour.6` `[open]` While a synced cursor shows, its own tooltip is hidden and `state-history-charts` shows its values.
 
 **Content** `[review]`
 

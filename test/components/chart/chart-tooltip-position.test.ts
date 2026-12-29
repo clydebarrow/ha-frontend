@@ -3,6 +3,7 @@ import {
   TOOLTIP_GAP_PX,
   TOOLTIP_TOP_OFFSET_PX,
   WINDOW_MARGIN_PX,
+  cursorTooltipPosition,
   sideTooltipPosition,
   windowTooltipPosition,
 } from "../../../src/components/chart/chart-tooltip-position";
@@ -152,5 +153,42 @@ describe("windowTooltipPosition", () => {
       confine: true,
     });
     expect(y).toBe(200 - 20 - 150);
+  });
+});
+
+describe("cursorTooltipPosition", () => {
+  const root = document.documentElement;
+  const place = (cursor: [number, number], size: [number, number]) => {
+    Object.defineProperty(root, "clientWidth", {
+      configurable: true,
+      value: 800,
+    });
+    Object.defineProperty(root, "clientHeight", {
+      configurable: true,
+      value: 600,
+    });
+    return cursorTooltipPosition(cursor, document.createElement("div"), size);
+  };
+
+  afterEach(() => {
+    Reflect.deleteProperty(root, "clientWidth");
+    Reflect.deleteProperty(root, "clientHeight");
+  });
+
+  it("sits beside the cursor and level with it", () => {
+    expect(place([100, 300], [200, 120])).toEqual([100 + TOOLTIP_GAP_PX, 240]);
+  });
+
+  it("flips to the other side at the window's edge", () => {
+    expect(place([700, 300], [200, 120])[0]).toBe(700 - TOOLTIP_GAP_PX - 200);
+  });
+
+  it("stays inside the window at the top and bottom", () => {
+    expect(place([100, 5], [200, 120])[1]).toBe(WINDOW_MARGIN_PX);
+    expect(place([100, 595], [200, 120])[1]).toBe(600 - WINDOW_MARGIN_PX - 120);
+  });
+
+  it("starts at the top when taller than the window", () => {
+    expect(place([100, 300], [200, 900])[1]).toBe(WINDOW_MARGIN_PX);
   });
 });

@@ -1,6 +1,6 @@
-import type { PropertyValues } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
 import { css, html, LitElement, nothing } from "lit";
-import { customElement, property, state } from "lit/decorators";
+import { customElement, property, query, state } from "lit/decorators";
 import type {
   CustomSeriesOption,
   CustomSeriesRenderItem,
@@ -23,14 +23,22 @@ import type {
   HomeAssistantInternationalization,
 } from "../../types";
 import { DEFAULT_CHART_WIDTH, MIN_TIME_BETWEEN_UPDATES } from "./ha-chart-base";
-import type { ZoomSliderMode } from "./ha-chart-base";
+import type {
+  ChartAxisPointer,
+  HaChartBase,
+  ZoomSliderMode,
+} from "./ha-chart-base";
 import { itemTooltipPosition } from "./chart-tooltip-position";
 import "./ha-chart-tooltip-marker";
 import type { HaECOption, HaECSeries } from "../../resources/echarts/echarts";
 import echarts from "../../resources/echarts/echarts";
 import { measureTextWidth } from "../../util/text";
 import { fireEvent, type HASSDomEvent } from "../../common/dom/fire_event";
-import { generateStateHistoryChartTimelineData } from "./state-history-chart-timeline-data";
+import {
+  findTimelineSegment,
+  generateStateHistoryChartTimelineData,
+} from "./state-history-chart-timeline-data";
+import type { TimelineValue } from "./state-history-chart-timeline-data";
 
 const ROW_HEIGHT = 30;
 // Taller rows when the name is drawn under the bar instead of in a column.
@@ -77,6 +85,11 @@ export class StateHistoryChartTimeline extends LitElement {
   @property({ attribute: "zoom-slider" })
   public zoomSlider: ZoomSliderMode = "auto";
 
+  @property({ attribute: "sync-axis-pointer", type: Boolean })
+  public syncAxisPointer = false;
+
+  @query("ha-chart-base") private _chartBase?: HaChartBase;
+
   @state() private _chartData: CustomSeriesOption[] = [];
 
   @state() private _chartOptions?: HaECOption;
@@ -109,6 +122,7 @@ export class StateHistoryChartTimeline extends LitElement {
         @chart-click=${this._handleChartClick}
         @chart-zoom=${this._handleDataZoom}
         .zoomSlider=${this.zoomSlider}
+        .syncAxisPointer=${this.syncAxisPointer}
       ></ha-chart-base>
     `;
   }
@@ -168,10 +182,42 @@ export class StateHistoryChartTimeline extends LitElement {
   };
 
   private _renderTooltip = (params: TooltipPositionCallbackParams) => {
+    // The charts' shared tooltip shows the state at a synced cursor
+    if (this._chartBase?.axisPointerTime !== undefined) {
+      return nothing;
+    }
     const { value, name, seriesName, color } = Array.isArray(params)
       ? params[0]
       : params;
-    const durationInMs = value![2] - value![1];
+    return this._renderSegment(value as TimelineValue, name, seriesName, color);
+  };
+
+  /** The state in the row under the mouse, for a shared tooltip */
+  public renderAxisPointerValues(
+    pointer: ChartAxisPointer
+  ): TemplateResult | typeof nothing {
+    const found = findTimelineSegment(
+      this._chartData,
+      pointer.yValue,
+      pointer.time
+    );
+    return found
+      ? this._renderSegment(
+          found.value,
+          found.value[3] ?? "",
+          found.name,
+          found.value[4]
+        )
+      : nothing;
+  }
+
+  private _renderSegment(
+    value: TimelineValue,
+    name: string,
+    seriesName: string | undefined,
+    color: unknown
+  ) {
+    const durationInMs = value[2].getTime() - value[1].getTime();
     const formattedDuration = `${this._i18n.localize(
       "ui.components.history_charts.duration"
     )}: ${millisecondsToDuration(durationInMs)}`;
@@ -189,15 +235,15 @@ export class StateHistoryChartTimeline extends LitElement {
         .rtl=${rtl}
       ></ha-chart-tooltip-marker
       >${name}<br />${formatDateTimeWithSeconds(
-        new Date(value![1]),
+        value[1],
         this._i18n.locale,
         this._hassConfig.config
       )}<br />${formatDateTimeWithSeconds(
-        new Date(value![2]),
+        value[2],
         this._i18n.locale,
         this._hassConfig.config
       )}<br />${formattedDuration}`;
-  };
+  }
 
   public willUpdate(changedProps: PropertyValues) {
     if (
@@ -331,6 +377,10 @@ export class StateHistoryChartTimeline extends LitElement {
   public zoom(start: number, end: number) {
     const chartBase = this.shadowRoot!.querySelector("ha-chart-base")!;
     chartBase.zoom(start, end, true);
+  }
+
+  public showAxisPointer(time?: number) {
+    this._chartBase?.showAxisPointer(time);
   }
 
   private _handleDataZoom(ev: HASSDomEvent<HASSDomEvents["chart-zoom"]>) {

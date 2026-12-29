@@ -60,6 +60,7 @@ Built on `LitElement`. Renders `ha-chart-base` as a timeline of entity states, o
 - `behaviour.3` Clicking a row name opens more info for its entity.
 - `behaviour.4` Zooming fires an event with the chart's index, for syncing.
 - `behaviour.5` The x axis keeps growing to now, also without new data.
+- `behaviour.6` `[open]` While a synced cursor shows, its own tooltip is hidden and `state-history-charts` shows the state in the row under the mouse, also beside the bar.
 
 **Content** `[review]`
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TimelineSegment } from "../../../src/components/chart/state-history-chart-timeline-data";
 import {
   downSampleTimelineSegments,
+  findTimelineSegment,
   generateStateHistoryChartTimelineData,
 } from "../../../src/components/chart/state-history-chart-timeline-data";
 import { createMockComputedStyle } from "../../fixtures/computed-style";
@@ -302,5 +303,52 @@ describe("generateStateHistoryChartTimelineData", () => {
       ["Off", new Date(3137), new Date(4137)],
       ["On", new Date(4137), new Date(5137)],
     ]);
+  });
+});
+
+describe("findTimelineSegment", () => {
+  const entity = (
+    entityId: string,
+    states: [string, number][]
+  ): TimelineEntity => ({
+    name: entityId,
+    entity_id: entityId,
+    data: states.map(([state, time]) => ({
+      state,
+      state_localize: state,
+      last_changed: time,
+    })),
+  });
+  const datasets = generateStateHistoryChartTimelineData({
+    states: createMockHass().states,
+    data: [
+      entity("input_text.empty", [["", 0]]),
+      entity("light.hall", [
+        ["on", 0],
+        ["off", 5000],
+      ]),
+      entity("lock.door", [["locked", 0]]),
+    ],
+    startTime: new Date(0),
+    endTime: new Date(10_000),
+    showNames: true,
+    computedStyles: createMockComputedStyle(),
+    renderItem: () => null,
+    chartWidth: 1000,
+  });
+  const find = (row: number, time: number) => {
+    const found = findTimelineSegment(datasets, row, time);
+    return found && [found.name, found.value[3]];
+  };
+
+  it("skips entities without segments when counting rows", () => {
+    expect(find(0, 1000)).toEqual(["light.hall", "on"]);
+    expect(find(1, 1000)).toEqual(["lock.door", "locked"]);
+    expect(find(2, 1000)).toBeUndefined();
+  });
+
+  it("shows the new state from the moment it changed", () => {
+    expect(find(0, 4999)).toEqual(["light.hall", "on"]);
+    expect(find(0, 5000)).toEqual(["light.hall", "off"]);
   });
 });

@@ -7,6 +7,7 @@ figma: "[open]"
 related:
   - src/components/chart/state-history-chart-line.record.md
   - src/components/chart/state-history-chart-timeline.record.md
+  - src/components/chart/state-history-charts-tooltip.record.md
 lifecycle: built
 status:
   requirements: stub
@@ -41,6 +42,7 @@ Built on `LitElement`. Turns a history result into a timeline for entities witho
 1. **timeline**: `state-history-chart-timeline`, split into chunks when virtualised.
 2. **line charts**: `state-history-chart-line`, one per unit.
 3. **info text**: replaces the charts when history is off, loading or empty.
+4. **shared tooltip**: `state-history-charts-tooltip`, only with synced charts.
 
 ### Statements
 
@@ -65,6 +67,10 @@ Built on `LitElement`. Turns a history result into a timeline for entities witho
 - `behaviour.2` With up to now, the end time is now, or the newest state's time when that is later.
 - `behaviour.3` The scroll position of the virtualised list is restored.
 - `behaviour.4` Fires a zoom event when synced charts zoom.
+- `behaviour.5` `[open]` With synced charts, a mouse over one chart shows the cursor line at the same time on all charts.
+- `behaviour.6` `[open]` With synced charts, one shared tooltip at the mouse replaces the tooltip of each chart. It shows the values of every line chart, also those scrolled out of view, and the state in the timeline row under the mouse. A series without a value at that time is left out.
+- `behaviour.7` `[open]` A tap or the keyboard opens the tooltip of that chart only, also with synced charts. The shared tooltip closes, also when the mouse still rests on a chart.
+- `behaviour.8` `[open]` The shared cursor and tooltip follow a zoom, a pan and new data while the mouse stays still.
 
 **Content**
 

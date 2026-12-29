@@ -4,7 +4,11 @@
  * pass — see test/benchmarks/README.md.
  */
 import { describe, expect, it } from "vitest";
-import { generateStateHistoryChartLineData } from "../../../src/components/chart/state-history-chart-line-data";
+import type { LinePoint } from "../../../src/components/chart/state-history-chart-line-data";
+import {
+  findLastPoint,
+  generateStateHistoryChartLineData,
+} from "../../../src/components/chart/state-history-chart-line-data";
 import {
   computeHistory,
   convertStatisticsToHistory,
@@ -173,5 +177,41 @@ describe("generateStateHistoryChartLineData", () => {
         })
       )
     ).toMatchSnapshot();
+  });
+});
+
+describe("findLastPoint", () => {
+  const hourMs = 60 * 60 * 1000;
+  const at = (hours: number) => FIXED_EPOCH_MS + hours * hourMs;
+  const states = [
+    { state: "10", last_changed: at(0) },
+    { state: "unavailable", last_changed: at(4) },
+    { state: "20", last_changed: at(6) },
+  ];
+  const points = generateStateHistoryChartLineData({
+    localize: hass.localize,
+    states: {},
+    computedStyles,
+    showNames: true,
+    endTime: new Date(at(10)),
+    now: new Date(at(24)),
+    data: [
+      { domain: "sensor", name: "Power", entity_id: "sensor.power", states },
+    ],
+  })!.datasets[0].data as LinePoint[];
+
+  it("finds the last value at or before the time", () => {
+    expect(findLastPoint(points, at(2), true)?.[1]).toBe(10);
+    expect(findLastPoint(points, at(6), true)?.[1]).toBe(20);
+    expect(findLastPoint(points, at(8), true)?.[1]).toBe(20);
+  });
+
+  it("finds nothing in a gap or before the first value", () => {
+    expect(findLastPoint(points, at(5), true)).toBeUndefined();
+    expect(findLastPoint(points, at(-1), true)).toBeUndefined();
+  });
+
+  it("looks past a gap when not told to stop at it", () => {
+    expect(findLastPoint(points, at(5), false)?.[1]).toBeTypeOf("number");
   });
 });
