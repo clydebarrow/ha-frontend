@@ -163,15 +163,6 @@ export type CustomLegendOption = ECOption["legend"] & {
   }[];
 };
 
-export interface ChartAxisPointer {
-  time: number;
-  /** The y axis value under the mouse, the row's index on a category axis */
-  yValue: number;
-  /** The mouse's position in the window */
-  clientX: number;
-  clientY: number;
-}
-
 @customElement("ha-chart-base")
 export class HaChartBase extends MobileAwareMixin(LitElement) {
   public chart?: EChartsType;
@@ -215,14 +206,16 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
   private _axisPointerTime?: number;
 
   // Kept because a zoom or new data changes the time under a still mouse
-  private _axisPointerMouse?: Omit<ChartAxisPointer, "time" | "yValue"> & {
-    offsetX: number;
-    offsetY: number;
-  };
+  private _axisPointerMouse?: { offsetX: number; offsetY: number };
 
   // Set only while a mouse is over one of the synced charts
   public get axisPointerTime(): number | undefined {
     return this._axisPointerTime;
+  }
+
+  // Whether the cursor shown follows the mouse over another chart
+  public get axisPointerSynced(): boolean {
+    return this._axisPointerTime !== undefined && !this._axisPointerMouse;
   }
 
   // "point" selects on click, "range" also selects on drag instead of zooming
@@ -2232,35 +2225,25 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
       this._releaseAxisPointer();
       return;
     }
-    const { clientX, clientY } = e.event as unknown as MouseEvent;
-    this._axisPointerMouse = {
-      offsetX: e.offsetX,
-      offsetY: e.offsetY,
-      clientX,
-      clientY,
-    };
-    this._updateAxisPointer();
+    this._axisPointerMouse = { offsetX: e.offsetX, offsetY: e.offsetY };
+    if (this._isMobileSize) {
+      // ECharts only shows this chart's own cursor on a click at this size
+      this._refreshAxisPointer();
+    } else {
+      this._updateAxisPointer();
+    }
   };
 
   private _updateAxisPointer() {
     if (!this.chart || !this._axisPointerMouse) {
       return;
     }
-    const { offsetX, offsetY, clientX, clientY } = this._axisPointerMouse;
+    const { offsetX, offsetY } = this._axisPointerMouse;
     const point = [offsetX, offsetY];
     const time = this.chart.containPixel({ gridIndex: 0 }, point)
       ? (this.chart.convertFromPixel({ xAxisIndex: 0 }, point[0]) as number)
       : undefined;
-    if (typeof time !== "number" || !Number.isFinite(time)) {
-      this._fireAxisPointer(undefined);
-      return;
-    }
-    this._fireAxisPointer({
-      time,
-      yValue: this.chart.convertFromPixel({ yAxisIndex: 0 }, point[1]),
-      clientX,
-      clientY,
-    });
+    this._fireAxisPointer(Number.isFinite(time) ? time : undefined);
   }
 
   // Also moves this chart's own cursor line back under the mouse
@@ -2288,12 +2271,12 @@ export class HaChartBase extends MobileAwareMixin(LitElement) {
     this._fireAxisPointer(undefined);
   }
 
-  private _fireAxisPointer(pointer: ChartAxisPointer | undefined) {
-    if (!pointer && this._axisPointerTime === undefined) {
+  private _fireAxisPointer(time: number | undefined) {
+    if (time === undefined && this._axisPointerTime === undefined) {
       return;
     }
-    this._axisPointerTime = pointer?.time;
-    fireEvent(this, "chart-axis-pointer", { pointer });
+    this._axisPointerTime = time;
+    fireEvent(this, "chart-axis-pointer", { time });
   }
 
   // Shows the cursor at the given time, or hides it without a time
@@ -2919,7 +2902,7 @@ declare global {
     "chart-setup": undefined;
     // The user reset the zoom
     "chart-zoom-reset": undefined;
-    // Where the mouse is, without a pointer when it leaves the plot
-    "chart-axis-pointer": { pointer?: ChartAxisPointer };
+    // The time under the mouse, without one when it leaves the plot
+    "chart-axis-pointer": { time?: number };
   }
 }

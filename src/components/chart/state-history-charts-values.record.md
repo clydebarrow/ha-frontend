@@ -1,8 +1,8 @@
 ---
-component: State history charts tooltip
-element: state-history-charts-tooltip
+component: State history charts values
+element: state-history-charts-values
 code:
-  - src/components/chart/state-history-charts-tooltip.ts
+  - src/components/chart/state-history-charts-values.ts
 figma: "[open]"
 related:
   - src/components/chart/state-history-charts.record.md
@@ -16,7 +16,7 @@ status:
 editors: []
 ---
 
-# State history charts tooltip
+# State history charts values
 
 ## 1. Requirements
 
@@ -28,7 +28,7 @@ editors: []
 
 `[review]`
 
-Built on `LitElement`. Part of `state-history-charts`, which gives it the pointer and the values. Not for use on its own.
+Built on `LitElement`. Shows the values that `state-history-charts` reports for its synced charts. The page places it, like the zoom bar on the History page.
 
 ### Out of scope
 
@@ -39,7 +39,7 @@ Built on `LitElement`. Part of `state-history-charts`, which gives it the pointe
 `[review]`
 
 1. **time**: the time at the cursor.
-2. **values**: a block for each chart that has values at that time.
+2. **values**: a row for each series or timeline entity, with its color, name and value, grouped by chart.
 
 ### Statements
 
@@ -53,14 +53,13 @@ Built on `LitElement`. Part of `state-history-charts`, which gives it the pointe
 
 **States** `[review]`
 
-- `state.1` Without a pointer or values, nothing is shown.
+- `state.1` Without a time or values, nothing is shown.
 
-**Behaviour** `[review]`
+**Behaviour** `[open]`
 
-- `behaviour.1` It sits beside the mouse and level with it, on the other side when it doesn't fit, and stays inside the window.
-- `behaviour.2` It is drawn above everything else on the page.
-- `behaviour.3` When it is taller than the window, the values are split into columns. What still doesn't fit is cut off.
-- `behaviour.4` It ignores the mouse.
+- `behaviour.1` The rows fill as many columns as fit the width.
+- `behaviour.2` It has a maximum height, and the values scroll when they don't fit.
+- `behaviour.3` It stays open with the last values while the mouse is over it, so they can be scrolled.
 
 **Content**
 
@@ -86,7 +85,7 @@ Built on `LitElement`. Part of `state-history-charts`, which gives it the pointe
 
 `[review]`
 
-A `LitElement` with a manual popover, which is measured and placed after each render.
+A `LitElement` that renders an `ha-card` with a CSS multi-column list.
 
 ## 4. Usage
 

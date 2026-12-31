@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TimelineSegment } from "../../../src/components/chart/state-history-chart-timeline-data";
 import {
   downSampleTimelineSegments,
-  findTimelineSegment,
+  findTimelineValue,
   generateStateHistoryChartTimelineData,
 } from "../../../src/components/chart/state-history-chart-timeline-data";
 import { createMockComputedStyle } from "../../fixtures/computed-style";
@@ -306,28 +306,18 @@ describe("generateStateHistoryChartTimelineData", () => {
   });
 });
 
-describe("findTimelineSegment", () => {
-  const entity = (
-    entityId: string,
-    states: [string, number][]
-  ): TimelineEntity => ({
-    name: entityId,
-    entity_id: entityId,
-    data: states.map(([state, time]) => ({
-      state,
-      state_localize: state,
-      last_changed: time,
-    })),
-  });
-  const datasets = generateStateHistoryChartTimelineData({
+describe("findTimelineValue", () => {
+  const [dataset] = generateStateHistoryChartTimelineData({
     states: createMockHass().states,
     data: [
-      entity("input_text.empty", [["", 0]]),
-      entity("light.hall", [
-        ["on", 0],
-        ["off", 5000],
-      ]),
-      entity("lock.door", [["locked", 0]]),
+      {
+        name: "Hall",
+        entity_id: "light.hall",
+        data: [
+          { state: "on", state_localize: "On", last_changed: 1000 },
+          { state: "off", state_localize: "Off", last_changed: 5000 },
+        ],
+      },
     ],
     startTime: new Date(0),
     endTime: new Date(10_000),
@@ -336,19 +326,13 @@ describe("findTimelineSegment", () => {
     renderItem: () => null,
     chartWidth: 1000,
   });
-  const find = (row: number, time: number) => {
-    const found = findTimelineSegment(datasets, row, time);
-    return found && [found.name, found.value[3]];
-  };
 
-  it("skips entities without segments when counting rows", () => {
-    expect(find(0, 1000)).toEqual(["light.hall", "on"]);
-    expect(find(1, 1000)).toEqual(["lock.door", "locked"]);
-    expect(find(2, 1000)).toBeUndefined();
+  it("finds the new state from the moment it changed", () => {
+    expect(findTimelineValue(dataset, 4999)?.[3]).toBe("On");
+    expect(findTimelineValue(dataset, 5000)?.[3]).toBe("Off");
   });
 
-  it("shows the new state from the moment it changed", () => {
-    expect(find(0, 4999)).toEqual(["light.hall", "on"]);
-    expect(find(0, 5000)).toEqual(["light.hall", "off"]);
+  it("finds nothing after the last segment", () => {
+    expect(findTimelineValue(dataset, 10_000)).toBeUndefined();
   });
 });

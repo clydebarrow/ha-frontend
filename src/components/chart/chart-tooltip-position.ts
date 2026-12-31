@@ -71,26 +71,6 @@ export const itemTooltipPosition: TooltipPositionCallback = (
 const ECHARTS_TOOLTIP_GAP_PX = 20;
 export const WINDOW_MARGIN_PX = 8;
 
-/** Places a tooltip beside the cursor and level with it, inside the window */
-export const cursorTooltipPosition = (
-  [cursorX, cursorY]: [number, number],
-  dom: HTMLElement,
-  [tipW, tipH]: [number, number]
-): [number, number] => {
-  const { clientWidth, clientHeight } = document.documentElement;
-  const x = offsetFromCursor(
-    cursorX - WINDOW_MARGIN_PX,
-    dom,
-    clientWidth - 2 * WINDOW_MARGIN_PX,
-    tipW
-  );
-  const y = Math.min(
-    cursorY - tipH / 2,
-    clientHeight - WINDOW_MARGIN_PX - tipH
-  );
-  return [x + WINDOW_MARGIN_PX, Math.max(WINDOW_MARGIN_PX, y)];
-};
-
 const fitInto = (
   pos: number,
   size: number,

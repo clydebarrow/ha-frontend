@@ -1,5 +1,5 @@
 import type { HassConfig } from "home-assistant-js-websocket";
-import type { PropertyValues, TemplateResult } from "lit";
+import type { PropertyValues } from "lit";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, query, state } from "lit/decorators";
 import type { VisualMapComponentOption } from "echarts/components";
@@ -24,11 +24,7 @@ import type {
   HomeAssistantInternationalization,
 } from "../../types";
 import { MIN_TIME_BETWEEN_UPDATES } from "./ha-chart-base";
-import type {
-  ChartAxisPointer,
-  HaChartBase,
-  ZoomSliderMode,
-} from "./ha-chart-base";
+import type { HaChartBase, ZoomSliderMode } from "./ha-chart-base";
 import { sideTooltipPosition } from "./chart-tooltip-position";
 import "./ha-chart-tooltip-marker";
 import {
@@ -37,6 +33,7 @@ import {
   generateStateHistoryChartLineData,
 } from "./state-history-chart-line-data";
 import type { LinePoint } from "./state-history-chart-line-data";
+import type { HistoryChartValue } from "./state-history-charts-values";
 import { createYAxisPrecisionBounds } from "./y-axis-fraction-digits";
 import type { HaECOption } from "../../resources/echarts/echarts";
 import { formatDateTimeWithSeconds } from "../../common/datetime/format_date_time";
@@ -181,32 +178,37 @@ export class StateHistoryChartLine extends LitElement {
   }
 
   private _renderTooltip = (params: any) => {
-    // The charts' shared tooltip shows the values at a synced cursor
-    if (this._chartBase?.axisPointerTime !== undefined) {
+    // Only the chart under the mouse shows its tooltip
+    if (this._chartBase?.axisPointerSynced) {
       return nothing;
     }
-    const time = params[0].axisValue;
+    // ECharts gives the nearest point's time, also when the cursor isn't on it
+    const cursorTime = this._chartBase?.axisPointerTime;
+    const time = cursorTime ?? params[0].axisValue;
     const title = formatDateTimeWithSeconds(
       new Date(time),
       this._i18n.locale,
       this._hassConfig
     );
-    const datapoints = this._getDatapoints(time, params);
+    const datapoints = this._getDatapoints(
+      time,
+      cursorTime === undefined ? params : undefined
+    );
+    if (!datapoints.length) {
+      return nothing;
+    }
     return html`${title}${datapoints.map(
       (param) => html`<br />${this._renderDatapoint(param)}`
     )}`;
   };
 
-  /** Each visible series with its value at the time, for a shared tooltip */
-  public renderAxisPointerValues(
-    pointer: ChartAxisPointer
-  ): TemplateResult | typeof nothing {
-    const datapoints = this._getDatapoints(pointer.time);
-    return datapoints.length
-      ? html`${datapoints.map(
-          (param) => html`<div>${this._renderDatapoint(param)}</div>`
-        )}`
-      : nothing;
+  /** The value of each visible series at the time */
+  public getValuesAt(time: number): HistoryChartValue[] {
+    return this._getDatapoints(time).map((param) => ({
+      name: param.seriesName,
+      color: String(param.color ?? ""),
+      ...this._formatDatapoint(param),
+    }));
   }
 
   private _getDatapoints(time: number, params?: Record<string, any>[]) {
@@ -235,7 +237,7 @@ export class StateHistoryChartLine extends LitElement {
       const lastData = findLastPoint(
         dataset.data as LinePoint[] | undefined,
         time,
-        // A shared cursor can be in a gap, where there is no value to show
+        // A synced cursor can be in a gap, where there is no value to show
         !params
       );
       if (!lastData) return;
@@ -250,7 +252,7 @@ export class StateHistoryChartLine extends LitElement {
     return datapoints;
   }
 
-  private _renderDatapoint(param: Record<string, any>) {
+  private _formatDatapoint(param: Record<string, any>) {
     const entityId = this._entityIds[param.seriesIndex];
     const stateObj = this._hub?.get(entityId);
     const entry = this._entities?.[entityId];
@@ -265,21 +267,25 @@ export class StateHistoryChartLine extends LitElement {
         );
     const dataIndex = this._datasetToDataIndex[param.seriesIndex];
     const data = this.data[dataIndex];
-    let statSuffix: TemplateResult | typeof nothing = nothing;
+    let source: string | undefined;
     if (data.statistics && data.statistics.length > 0) {
-      const source =
+      source =
         data.states.length === 0 || param.value[0] < data.states[0].last_changed
           ? this._i18n.localize("ui.components.history_charts.source_stats")
           : this._i18n.localize("ui.components.history_charts.source_history");
-      // Five non-breaking spaces indent the source label.
-      statSuffix = html`<br />${"\u00a0".repeat(5)}${source}`;
     }
+    return { value, source };
+  }
+
+  private _renderDatapoint(param: Record<string, any>) {
+    const { value, source } = this._formatDatapoint(param);
     return html`<ha-chart-tooltip-marker
         .color=${String(param.color ?? "")}
       ></ha-chart-tooltip-marker>
-      ${
-        param.seriesName ? html`${param.seriesName}: ` : nothing
-      }${value}${statSuffix}`;
+      ${param.seriesName ? html`${param.seriesName}: ` : nothing}${value}${
+        // Five non-breaking spaces indent the source label.
+        source ? html`<br />${"\u00a0".repeat(5)}${source}` : nothing
+      }`;
   }
 
   private _datasetHidden(ev: HASSDomEvent<HASSDomEvents["dataset-hidden"]>) {

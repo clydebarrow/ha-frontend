@@ -1,4 +1,4 @@
-import type { PropertyValues, TemplateResult } from "lit";
+import type { PropertyValues } from "lit";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, query, state } from "lit/decorators";
 import type {
@@ -23,11 +23,7 @@ import type {
   HomeAssistantInternationalization,
 } from "../../types";
 import { DEFAULT_CHART_WIDTH, MIN_TIME_BETWEEN_UPDATES } from "./ha-chart-base";
-import type {
-  ChartAxisPointer,
-  HaChartBase,
-  ZoomSliderMode,
-} from "./ha-chart-base";
+import type { HaChartBase, ZoomSliderMode } from "./ha-chart-base";
 import { itemTooltipPosition } from "./chart-tooltip-position";
 import "./ha-chart-tooltip-marker";
 import type { HaECOption, HaECSeries } from "../../resources/echarts/echarts";
@@ -35,10 +31,10 @@ import echarts from "../../resources/echarts/echarts";
 import { measureTextWidth } from "../../util/text";
 import { fireEvent, type HASSDomEvent } from "../../common/dom/fire_event";
 import {
-  findTimelineSegment,
+  findTimelineValue,
   generateStateHistoryChartTimelineData,
 } from "./state-history-chart-timeline-data";
-import type { TimelineValue } from "./state-history-chart-timeline-data";
+import type { HistoryChartValue } from "./state-history-charts-values";
 
 const ROW_HEIGHT = 30;
 // Taller rows when the name is drawn under the bar instead of in a column.
@@ -182,42 +178,14 @@ export class StateHistoryChartTimeline extends LitElement {
   };
 
   private _renderTooltip = (params: TooltipPositionCallbackParams) => {
-    // The charts' shared tooltip shows the state at a synced cursor
-    if (this._chartBase?.axisPointerTime !== undefined) {
+    // Only the chart under the mouse shows its tooltip
+    if (this._chartBase?.axisPointerSynced) {
       return nothing;
     }
     const { value, name, seriesName, color } = Array.isArray(params)
       ? params[0]
       : params;
-    return this._renderSegment(value as TimelineValue, name, seriesName, color);
-  };
-
-  /** The state in the row under the mouse, for a shared tooltip */
-  public renderAxisPointerValues(
-    pointer: ChartAxisPointer
-  ): TemplateResult | typeof nothing {
-    const found = findTimelineSegment(
-      this._chartData,
-      pointer.yValue,
-      pointer.time
-    );
-    return found
-      ? this._renderSegment(
-          found.value,
-          found.value[3] ?? "",
-          found.name,
-          found.value[4]
-        )
-      : nothing;
-  }
-
-  private _renderSegment(
-    value: TimelineValue,
-    name: string,
-    seriesName: string | undefined,
-    color: unknown
-  ) {
-    const durationInMs = value[2].getTime() - value[1].getTime();
+    const durationInMs = value![2] - value![1];
     const formattedDuration = `${this._i18n.localize(
       "ui.components.history_charts.duration"
     )}: ${millisecondsToDuration(durationInMs)}`;
@@ -235,14 +203,28 @@ export class StateHistoryChartTimeline extends LitElement {
         .rtl=${rtl}
       ></ha-chart-tooltip-marker
       >${name}<br />${formatDateTimeWithSeconds(
-        value[1],
+        new Date(value![1]),
         this._i18n.locale,
         this._hassConfig.config
       )}<br />${formatDateTimeWithSeconds(
-        value[2],
+        new Date(value![2]),
         this._i18n.locale,
         this._hassConfig.config
       )}<br />${formattedDuration}`;
+  };
+
+  /** The state of each entity at the time */
+  public getValuesAt(time: number): HistoryChartValue[] {
+    return this._chartData.flatMap((dataset) => {
+      const value = findTimelineValue(dataset, time);
+      return value
+        ? {
+            name: dataset.name as string | undefined,
+            value: value[3] ?? "",
+            color: value[4],
+          }
+        : [];
+    });
   }
 
   public willUpdate(changedProps: PropertyValues) {

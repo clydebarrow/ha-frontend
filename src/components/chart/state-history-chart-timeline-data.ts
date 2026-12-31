@@ -32,22 +32,14 @@ export interface TimelineSegment {
 /** Entity id, start, end, localized state, color and text color */
 export type TimelineValue = [string, Date, Date, string | null, string, string];
 
-/** The entity name and state shown in an axis row at a time */
-export function findTimelineSegment(
-  datasets: CustomSeriesOption[],
-  row: number,
+/** The segment of an entity's row at the time, if any */
+export function findTimelineValue(
+  dataset: CustomSeriesOption,
   time: number
-): { name: string; value: TimelineValue } | undefined {
-  // An entity without segments has no row on the axis
-  const dataset = datasets.filter(({ data }) => (data as unknown[])?.length)[
-    row
-  ];
-  const segment = (
-    dataset?.data as { value: TimelineValue }[] | undefined
-  )?.find(
+): TimelineValue | undefined {
+  return (dataset.data as { value: TimelineValue }[] | undefined)?.find(
     ({ value }) => value[1].getTime() <= time && time < value[2].getTime()
-  );
-  return segment && { name: dataset.name as string, value: segment.value };
+  )?.value;
 }
 
 /**

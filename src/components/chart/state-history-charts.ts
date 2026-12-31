@@ -6,7 +6,6 @@ import {
   customElement,
   eventOptions,
   property,
-  query,
   queryAll,
   state,
 } from "lit/decorators";
@@ -35,7 +34,6 @@ import { expectedHistoryCharts } from "../../data/history";
 import { loadVirtualizer } from "../../resources/virtualizer";
 import { SkeletonLoadingController } from "../skeleton/skeleton-loading-controller";
 import { chartPlaceholderStyles } from "./chart-placeholder";
-import type { ChartAxisPointer } from "./ha-chart-base";
 import "./state-history-chart-line";
 import type { StateHistoryChartLine } from "./state-history-chart-line";
 import "./state-history-chart-timeline";
@@ -43,8 +41,7 @@ import {
   timelineHeight,
   type StateHistoryChartTimeline,
 } from "./state-history-chart-timeline";
-import "./state-history-charts-tooltip";
-import type { StateHistoryChartsTooltip } from "./state-history-charts-tooltip";
+import type { HistoryChartValue } from "./state-history-charts-values";
 
 const CANVAS_TIMELINE_ROWS_CHUNK = 10; // Split up the canvases to avoid hitting the render limit
 
@@ -67,6 +64,8 @@ declare global {
       chartIndex: number;
     };
     "history-charts-zoom": { start: number; end: number };
+    // The values under a synced cursor by chart, without a time when it's gone
+    "history-charts-pointer": { time?: number; values: HistoryChartValue[][] };
   }
 }
 
@@ -176,9 +175,6 @@ export class StateHistoryCharts extends LitElement {
     StateHistoryChartLine | StateHistoryChartTimeline
   >;
 
-  @query("state-history-charts-tooltip")
-  private _tooltip?: StateHistoryChartsTooltip;
-
   private _isSyncing = false;
 
   private _axisPointerFrame?: number;
@@ -230,11 +226,6 @@ export class StateHistoryCharts extends LitElement {
           : html`${combinedItems.map((item, index) =>
               this._renderHistoryItem(item, index)
             )}`
-      }
-      ${
-        this.syncCharts
-          ? html`<state-history-charts-tooltip></state-history-charts-tooltip>`
-          : nothing
       }
     `;
   }
@@ -492,7 +483,7 @@ export class StateHistoryCharts extends LitElement {
     });
   }
 
-  // Shows the cursor on every chart, and their values in one tooltip
+  // Shows the cursor on every chart, and reports their values at that time
   private _handleAxisPointer(
     e: HASSDomEvent<HASSDomEvents["chart-axis-pointer"]> &
       HASSDomCurrentTargetEvent<
@@ -503,46 +494,33 @@ export class StateHistoryCharts extends LitElement {
       return;
     }
     const source = e.currentTarget;
-    const { pointer } = e.detail;
+    const { time } = e.detail;
     if (this._axisPointerFrame !== undefined) {
       cancelAnimationFrame(this._axisPointerFrame);
     }
     // At most once a frame, as the mouse moves faster than the charts redraw
     this._axisPointerFrame = requestAnimationFrame(() => {
       this._axisPointerFrame = undefined;
-      this._chartComponents.forEach((chartComponent) => {
-        if (chartComponent !== source) {
-          chartComponent.showAxisPointer(pointer?.time);
+      const charts = [...this._chartComponents];
+      charts.forEach((chart) => {
+        if (chart !== source) {
+          chart.showAxisPointer(time);
         }
       });
-      this._updateTooltip(pointer, source);
+      fireEvent(this, "history-charts-pointer", {
+        time,
+        values:
+          time === undefined
+            ? []
+            : charts
+                .map((chart) => chart.getValuesAt(time))
+                .filter((values) => values.length),
+      });
     });
-  }
-
-  // Set directly, because a render would move the end time of all charts
-  private _updateTooltip(
-    pointer?: ChartAxisPointer,
-    source?: StateHistoryChartLine | StateHistoryChartTimeline
-  ) {
-    if (!this._tooltip) {
-      return;
-    }
-    this._tooltip.pointer = pointer;
-    this._tooltip.values = pointer
-      ? [...this._chartComponents]
-          // The mouse is over a row of one timeline only
-          .filter(
-            (chart) =>
-              chart === source || chart.localName === "state-history-chart-line"
-          )
-          .map((chart) => chart.renderAxisPointerValues(pointer))
-          .filter((values) => values !== nothing)
-      : [];
   }
 
   public disconnectedCallback() {
     super.disconnectedCallback();
-    this._updateTooltip();
     if (this._axisPointerFrame !== undefined) {
       cancelAnimationFrame(this._axisPointerFrame);
       this._axisPointerFrame = undefined;

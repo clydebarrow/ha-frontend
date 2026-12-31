@@ -16,6 +16,7 @@ import type { PropertyValues } from "lit";
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, query, state } from "lit/decorators";
 import { classMap } from "lit/directives/class-map";
+import { styleMap } from "lit/directives/style-map";
 import memoizeOne from "memoize-one";
 import { ensureArray } from "../../common/array/ensure-array";
 import { consume } from "../../common/decorators/consume";
@@ -47,6 +48,8 @@ import {
 import "../../components/chart/ha-chart-zoom-slider";
 import "../../components/chart/state-history-charts";
 import type { StateHistoryCharts } from "../../components/chart/state-history-charts";
+import "../../components/chart/state-history-charts-values";
+import type { StateHistoryChartsValues } from "../../components/chart/state-history-charts-values";
 import "../../components/date-picker/ha-date-range-nav";
 import "../../components/ha-button";
 import "../../components/ha-card";
@@ -144,6 +147,9 @@ class HaPanelHistory extends LitElement {
 
   @state() private _zoomBarHeld = false;
 
+  // The tallest the values card has been, so the room for it doesn't jump
+  @state() private _valuesHeight = 0;
+
   @state() private _filters: SourceFilters = {};
 
   @state()
@@ -215,6 +221,9 @@ class HaPanelHistory extends LitElement {
   @query("state-history-charts")
   private _stateHistoryCharts?: StateHistoryCharts;
 
+  @query("state-history-charts-values")
+  private _chartValues?: StateHistoryChartsValues;
+
   private _subscribed?: Promise<UnsubscribeFunc | undefined>;
 
   private _fetchedEntityIds?: string[];
@@ -249,6 +258,9 @@ class HaPanelHistory extends LitElement {
   public disconnectedCallback() {
     super.disconnectedCallback();
     this._unsubscribeHistory();
+    if (this._chartValues) {
+      this._chartValues.time = undefined;
+    }
   }
 
   protected render() {
@@ -374,7 +386,11 @@ class HaPanelHistory extends LitElement {
               <div
                 class="results ha-scrollbar ${classMap({
                   "has-zoom-bar": showZoomBar,
+                  "has-values": hasCharts && this._valuesHeight > 0,
                 })}"
+                style=${styleMap({
+                  "--values-height": `${this._valuesHeight}px`,
+                })}
               >
                 ${
                   loading
@@ -392,6 +408,7 @@ class HaPanelHistory extends LitElement {
                             sync-charts
                             inside-labels
                             @history-charts-zoom=${this._chartsZoomChanged}
+                            @history-charts-pointer=${this._chartsPointerChanged}
                           >
                           </state-history-charts>
                         `
@@ -399,32 +416,35 @@ class HaPanelHistory extends LitElement {
               </div>
               ${
                 hasCharts
-                  ? html`<ha-card
-                      class=${classMap({
-                        "zoom-bar": true,
-                        "keyboard-only": !showZoomBar,
-                      })}
-                    >
-                      <ha-icon-button
-                        .disabled=${!this._isZoomed()}
-                        .label=${this._i18n.localize(
-                          "ui.components.history_charts.zoom_reset"
-                        )}
-                        .path=${mdiRestart}
-                        @click=${this._resetZoom}
-                      ></ha-icon-button>
-                      <ha-chart-zoom-slider
-                        .start=${this._zoomRange[0]}
-                        .end=${this._zoomRange[1]}
-                        @zoom-slider-changed=${this._zoomSliderChanged}
-                        @zoom-slider-reset=${this._resetZoom}
-                        @pointerdown=${this._holdZoomBar}
-                        @focusin=${this._holdZoomBar}
-                        @pointerup=${this._releaseZoomBar}
-                        @pointercancel=${this._releaseZoomBar}
-                        @focusout=${this._releaseZoomBar}
-                      ></ha-chart-zoom-slider>
-                    </ha-card>`
+                  ? html`<div class="bottom-bars">
+                      <state-history-charts-values></state-history-charts-values>
+                      <ha-card
+                        class=${classMap({
+                          "zoom-bar": true,
+                          "keyboard-only": !showZoomBar,
+                        })}
+                      >
+                        <ha-icon-button
+                          .disabled=${!this._isZoomed()}
+                          .label=${this._i18n.localize(
+                            "ui.components.history_charts.zoom_reset"
+                          )}
+                          .path=${mdiRestart}
+                          @click=${this._resetZoom}
+                        ></ha-icon-button>
+                        <ha-chart-zoom-slider
+                          .start=${this._zoomRange[0]}
+                          .end=${this._zoomRange[1]}
+                          @zoom-slider-changed=${this._zoomSliderChanged}
+                          @zoom-slider-reset=${this._resetZoom}
+                          @pointerdown=${this._holdZoomBar}
+                          @focusin=${this._holdZoomBar}
+                          @pointerup=${this._releaseZoomBar}
+                          @pointercancel=${this._releaseZoomBar}
+                          @focusout=${this._releaseZoomBar}
+                        ></ha-chart-zoom-slider>
+                      </ha-card>
+                    </div>`
                   : nothing
               }
             </div>
@@ -444,6 +464,20 @@ class HaPanelHistory extends LitElement {
   ) {
     this._zoomRange = [ev.detail.start, ev.detail.end];
     this._zoomBarHeld = false;
+  }
+
+  // Set directly, because this fires on every move of the mouse
+  private async _chartsPointerChanged(
+    ev: HASSDomEvent<HASSDomEvents["history-charts-pointer"]>
+  ) {
+    const card = this._chartValues;
+    if (!card) {
+      return;
+    }
+    card.time = ev.detail.time;
+    card.values = ev.detail.values;
+    await card.updateComplete;
+    this._valuesHeight = Math.max(this._valuesHeight, card.offsetHeight);
   }
 
   private _zoomSliderChanged(
@@ -511,6 +545,10 @@ class HaPanelHistory extends LitElement {
         this._mungedStateHistory =
           this._stateHistory || this._statisticsHistory;
       }
+    }
+
+    if (changedProps.has("_targetPickerValue")) {
+      this._valuesHeight = 0;
     }
 
     if (this.hasUpdated) {
@@ -1145,34 +1183,58 @@ class HaPanelHistory extends LitElement {
           padding: var(--ha-space-4);
         }
 
-        /* Room to scroll the last chart out from under the zoom bar */
+        /* Room to scroll the last chart out from under the bottom bars */
         .results.has-zoom-bar {
           padding-bottom: calc(
             56px + var(--zoom-bar-bottom) + var(--ha-space-4)
           );
         }
-
-        /* Kept in the tab order, as zooming from the keyboard starts here */
-        .zoom-bar.keyboard-only {
-          clip-path: inset(50%);
+        .results.has-values {
+          padding-bottom: calc(
+            var(--values-height) + var(--zoom-bar-bottom) + var(--ha-space-4)
+          );
+        }
+        .results.has-values.has-zoom-bar {
+          padding-bottom: calc(
+            var(--values-height) + var(--ha-space-2) + 56px +
+              var(--zoom-bar-bottom) + var(--ha-space-4)
+          );
         }
 
         /* Floats like the energy dashboard's date bar */
-        .zoom-bar {
+        .bottom-bars {
           position: absolute;
           inset-inline: var(--ha-space-4);
           bottom: var(--zoom-bar-bottom);
           z-index: 1;
           max-width: 600px;
-          height: 56px;
           margin-inline: auto;
+          display: flex;
+          flex-direction: column;
+          gap: var(--ha-space-2);
+          pointer-events: none;
+        }
+        .bottom-bars > * {
+          pointer-events: auto;
+        }
+
+        /* Kept in the tab order, as zooming from the keyboard starts here */
+        .zoom-bar.keyboard-only {
+          position: absolute;
+          inset-inline: 0;
+          bottom: 0;
+          clip-path: inset(50%);
+        }
+
+        .zoom-bar {
+          height: 56px;
           display: flex;
           align-items: center;
           gap: var(--ha-space-2);
           padding: 0 var(--ha-space-4);
           --ha-card-box-shadow: var(--ha-box-shadow-l);
         }
-        :host([narrow]) .zoom-bar {
+        :host([narrow]) .bottom-bars {
           inset-inline: var(--ha-space-2);
         }
         .zoom-bar ha-chart-zoom-slider {

@@ -1,7 +1,10 @@
 import type { PropertyValues } from "lit";
 import { css, html, LitElement, nothing } from "lit";
-import { customElement, property } from "lit/decorators";
+import { customElement, property, query } from "lit/decorators";
+import type { HASSDomEvent } from "../../../../src/common/dom/fire_event";
 import "../../../../src/components/chart/state-history-charts";
+import "../../../../src/components/chart/state-history-charts-values";
+import type { StateHistoryChartsValues } from "../../../../src/components/chart/state-history-charts-values";
 import "../../../../src/components/ha-card";
 import type {
   HistoryResult,
@@ -145,7 +148,7 @@ const EXAMPLES: Example[] = [
   {
     title: "Names inside the timeline, synced zoom",
     description:
-      "Like the history panel: names sit under each timeline bar, and zooming one chart zooms all of them.",
+      "Like the history panel: names sit under each timeline bar, zooming one chart zooms all of them, and hovering one shows the values of all charts in a card.",
     history: HISTORY,
     insideLabels: true,
     syncCharts: true,
@@ -162,6 +165,9 @@ const EXAMPLES: Example[] = [
 @customElement("demo-components-state-history-charts")
 export class DemoStateHistoryCharts extends LitElement {
   @property({ attribute: false }) public hass?: HomeAssistant;
+
+  @query("state-history-charts-values")
+  private _values?: StateHistoryChartsValues;
 
   protected firstUpdated(changedProps: PropertyValues<this>) {
     super.firstUpdated(changedProps);
@@ -188,14 +194,34 @@ export class DemoStateHistoryCharts extends LitElement {
               .insideLabels=${example.insideLabels ?? false}
               .syncCharts=${example.syncCharts ?? false}
               .clickForMoreInfo=${false}
+              @history-charts-pointer=${this._pointerChanged}
             ></state-history-charts>
+            ${
+              example.syncCharts
+                ? html`<state-history-charts-values></state-history-charts-values>`
+                : nothing
+            }
           </div>
         </ha-card>
       `
     );
   }
 
+  private _pointerChanged(
+    ev: HASSDomEvent<HASSDomEvents["history-charts-pointer"]>
+  ) {
+    if (this._values) {
+      this._values.time = ev.detail.time;
+      this._values.values = ev.detail.values;
+    }
+  }
+
   static styles = css`
+    state-history-charts-values {
+      position: sticky;
+      bottom: var(--ha-space-4);
+      z-index: 1;
+    }
     ha-card {
       max-width: 800px;
       margin: 24px auto;
